@@ -19,9 +19,11 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// 0. Health check (used to distinguish an existing MacroTape instance from other services)
+let activeClients = 0;
+
+// 0. Health check (distinguishes existing MacroTape instance & reports open browser tabs)
 app.get('/api/health', (_req, res) => {
-  res.json({ app: 'macrotape', ok: true, pid: process.pid });
+  res.json({ app: 'macrotape', ok: true, pid: process.pid, activeClients });
 });
 
 // 1. Default catalog
@@ -41,6 +43,8 @@ app.get('/api/stream', (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
+  activeClients++;
+
   // Send immediate initial snapshot
   res.write(`data: ${JSON.stringify(marketEngine.getSnapshot())}\n\n`);
 
@@ -52,7 +56,8 @@ app.get('/api/stream', (req, res) => {
     res.write(': ping\n\n');
   }, 20_000);
 
-  req.on('close', () => {
+  res.on('close', () => {
+    activeClients = Math.max(0, activeClients - 1);
     clearInterval(keepalive);
     unsub();
   });
@@ -188,16 +193,19 @@ function openBrowser(url: string) {
   }
 }
 
-async function isMacroTapeRunning(port: number): Promise<boolean> {
+async function probeMacroTape(port: number): Promise<{ running: boolean; activeClients: number }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1200);
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: controller.signal });
-    if (!res.ok) return false;
-    const json = (await res.json()) as { app?: string };
-    return json?.app === 'macrotape';
+    if (!res.ok) return { running: false, activeClients: 0 };
+    const json = (await res.json()) as { app?: string; activeClients?: number };
+    return {
+      running: json?.app === 'macrotape',
+      activeClients: typeof json?.activeClients === 'number' ? json.activeClients : 0,
+    };
   } catch {
-    return false;
+    return { running: false, activeClients: 0 };
   } finally {
     clearTimeout(timer);
   }
@@ -230,11 +238,18 @@ async function bootstrap() {
       if (code !== 'EADDRINUSE') {
         throw err;
       }
-      if (await isMacroTapeRunning(candidate)) {
+      const probe = await probeMacroTape(candidate);
+      if (probe.running) {
         const existingUrl = `http://127.0.0.1:${candidate}`;
-        console.log(`[MacroTape] Already running at ${existingUrl}`);
-        if (process.env.OPEN_BROWSER === '1') {
-          openBrowser(existingUrl);
+        if (probe.activeClients > 0) {
+          console.log(
+            `[MacroTape] Already running at ${existingUrl} (${probe.activeClients} active tab(s)) — skipping duplicate browser window.`
+          );
+        } else {
+          console.log(`[MacroTape] Already running at ${existingUrl} (no active tab) — opening browser...`);
+          if (process.env.OPEN_BROWSER === '1') {
+            openBrowser(existingUrl);
+          }
         }
         process.exit(0);
       }
