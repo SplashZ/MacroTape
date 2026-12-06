@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,14 +12,17 @@ import { proxyManager, type ProxyMode } from './proxy.ts';
 import type { AssetDefinition } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT ?? 3088);
+const BASE_PORT = Number(process.env.PORT ?? 3088);
+const MAX_PORT_ATTEMPTS = 20;
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Start market polling engine
-marketEngine.start();
+// 0. Health check (used to distinguish an existing MacroTape instance from other services)
+app.get('/api/health', (_req, res) => {
+  res.json({ app: 'macrotape', ok: true, pid: process.pid });
+});
 
 // 1. Default catalog
 app.get('/api/catalog', (_req, res) => {
@@ -165,45 +170,133 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-const server = app.listen(PORT, '127.0.0.1', () => {
-  console.log(`[MacroTape] Backend running at http://127.0.0.1:${PORT}`);
+function openBrowser(url: string) {
+  try {
+    if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', url], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch {
+    // ignore browser launch errors
+  }
+}
+
+async function isMacroTapeRunning(port: number): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1200);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: controller.signal });
+    if (!res.ok) return false;
+    const json = (await res.json()) as { app?: string };
+    return json?.app === 'macrotape';
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function tryListen(port: number): Promise<http.Server> {
+  return new Promise((resolve, reject) => {
+    const srv = http.createServer(app);
+    srv.once('error', (err) => {
+      srv.close();
+      reject(err);
+    });
+    srv.once('listening', () => resolve(srv));
+    srv.listen(port, '127.0.0.1');
+  });
+}
+
+async function bootstrap() {
+  let server: http.Server | null = null;
+  let boundPort = BASE_PORT;
+
+  for (let offset = 0; offset < MAX_PORT_ATTEMPTS; offset++) {
+    const candidate = BASE_PORT + offset;
+    try {
+      server = await tryListen(candidate);
+      boundPort = candidate;
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== 'EADDRINUSE') {
+        throw err;
+      }
+      if (await isMacroTapeRunning(candidate)) {
+        const existingUrl = `http://127.0.0.1:${candidate}`;
+        console.log(`[MacroTape] Already running at ${existingUrl}`);
+        if (process.env.OPEN_BROWSER === '1') {
+          openBrowser(existingUrl);
+        }
+        process.exit(0);
+      }
+      console.warn(`[MacroTape] Port ${candidate} is occupied by another service, trying ${candidate + 1}...`);
+    }
+  }
+
+  if (!server) {
+    console.error(
+      `[MacroTape] Failed to find a free port in range ${BASE_PORT}-${BASE_PORT + MAX_PORT_ATTEMPTS - 1}`
+    );
+    process.exit(1);
+  }
+
+  marketEngine.start();
+
+  const liveUrl = `http://127.0.0.1:${boundPort}`;
+  console.log(`[MacroTape] Backend running at ${liveUrl}`);
   console.log(
     `[MacroTape] Proxy mode=${proxyManager.getMode()} activeProxy=${proxyManager.getActiveProxy() ?? 'direct'}`
   );
-});
+  if (process.env.OPEN_BROWSER === '1') {
+    openBrowser(liveUrl);
+  }
 
-let shuttingDown = false;
-function gracefulShutdown(reason: string) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.log(`[MacroTape] Shutting down (${reason})...`);
-  marketEngine.stop();
-  server.closeAllConnections?.();
-  server.close(() => {
-    process.exit(0);
-  });
-  // Force exit safety net in case keep-alive sockets linger
-  setTimeout(() => process.exit(0), 1500).unref();
-}
+  let shuttingDown = false;
+  function gracefulShutdown(reason: string) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[MacroTape] Shutting down (${reason})...`);
+    marketEngine.stop();
+    server?.closeAllConnections?.();
+    server?.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 1500).unref();
+  }
 
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
-  process.on(sig, () => gracefulShutdown(sig));
-}
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
+    process.on(sig, () => gracefulShutdown(sig));
+  }
 
-// Parent-PID watchdog: if the launching terminal/shell window is closed directly
-// without Ctrl+C, exit automatically once the parent process disappears.
-const parentPid = process.ppid;
-if (parentPid > 1 && process.env.MACROTAPE_NO_PARENT_WATCH !== '1') {
-  const watchdog = setInterval(() => {
-    try {
-      process.kill(parentPid, 0);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code === 'ESRCH') {
-        clearInterval(watchdog);
-        gracefulShutdown(`parent-exit:${parentPid}`);
+  // Parent-PID watchdog: if the launching terminal/shell window is closed directly
+  // without Ctrl+C, exit automatically once the parent process disappears.
+  const parentPid = process.ppid;
+  if (parentPid > 1 && process.env.MACROTAPE_NO_PARENT_WATCH !== '1') {
+    const watchdog = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ESRCH') {
+          clearInterval(watchdog);
+          gracefulShutdown(`parent-exit:${parentPid}`);
+        }
       }
-    }
-  }, 1500);
-  watchdog.unref();
+    }, 1500);
+    watchdog.unref();
+  }
 }
+
+bootstrap().catch((err) => {
+  console.error('[MacroTape] Fatal startup error:', err);
+  process.exit(1);
+});

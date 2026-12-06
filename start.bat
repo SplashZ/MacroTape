@@ -6,11 +6,12 @@ if not exist "dist\index.html" (
   echo [MacroTape] First launch: building frontend assets...
   call npm run build
 )
-start "" "http://127.0.0.1:3088"
-:: Direct single-hop launch: Node 22+ runs TS natively; Node 20 falls back to local tsx (no npx wrapper)
+:: Server opens the browser only after binding (and auto-slides port if 3088 is occupied by another service)
+set OPEN_BROWSER=1
 node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 22 ? 0 : 1)"
 if %errorlevel%==0 (
   node server/index.ts
 ) else (
   "%~dp0node_modules\.bin\tsx.cmd" server/index.ts
 )
+if errorlevel 1 pause
