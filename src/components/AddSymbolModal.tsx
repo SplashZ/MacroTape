@@ -26,15 +26,21 @@ export const AddSymbolModal: React.FC<AddSymbolModalProps> = ({
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<AssetGroup>('semis');
   const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [activeIdx, setActiveIdx] = useState(0);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     if (!open) {
       setQuery('');
       setResults([]);
+      setActiveIdx(0);
       return;
     }
   }, [open]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [results]);
 
   useEffect(() => {
     const q = query.trim();
@@ -121,6 +127,22 @@ export const AddSymbolModal: React.FC<AddSymbolModalProps> = ({
                 autoFocus
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (results.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setActiveIdx((i) => (i + 1) % results.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveIdx((i) => (i - 1 + results.length) % results.length);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const picked = results[activeIdx];
+                    if (picked && !existingCodes.has(picked.providerCode)) {
+                      handleAddSearchItem(picked);
+                    }
+                  }
+                }}
                 placeholder={t.searchPlaceholder}
                 className="w-full bg-transparent text-xs outline-none"
               />
@@ -154,15 +176,19 @@ export const AddSymbolModal: React.FC<AddSymbolModalProps> = ({
               {results.length === 0 && !loading && (
                 <div className="text-xs opacity-60 py-6 text-center">{t.noSearchResults}</div>
               )}
-              {results.map((item) => {
+              {results.map((item, idx) => {
                 const added = existingCodes.has(item.providerCode);
+                const isActive = idx === activeIdx;
                 return (
                   <div
                     key={`${item.provider}_${item.providerCode}`}
-                    className="flex items-center justify-between px-3 py-2 rounded-lg border"
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    className={`flex items-center justify-between px-3 py-2 rounded-lg border transition-colors ${
+                      isActive ? 'border-sky-500/70' : ''
+                    }`}
                     style={{
                       backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--border-subtle)',
+                      borderColor: isActive ? undefined : 'var(--border-subtle)',
                     }}
                   >
                     <div className="min-w-0">

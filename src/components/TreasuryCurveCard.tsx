@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as echarts from 'echarts';
 import { AlertTriangle, Grid2x2, TrendingUp } from 'lucide-react';
 import type { ColorScheme, Lang, ThemeMode, TreasuryCurveData, TreasuryTenorPoint } from '../types';
+import type { EChartsInstance } from '../utils/echarts';
 import { formatBp, getDirection } from '../utils/format';
 import { TEXT, translateSource } from '../utils/i18n';
 
@@ -93,7 +93,7 @@ const TenorSparkline: React.FC<{
   );
 });
 
-export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
+export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = React.memo(({
   lang,
   treasury,
   theme,
@@ -109,7 +109,9 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
   });
 
   const chartElRef = useRef<HTMLDivElement | null>(null);
-  const chartInstRef = useRef<echarts.ECharts | null>(null);
+  const chartInstRef = useRef<EChartsInstance | null>(null);
+  const echartsModRef = useRef<typeof import('../utils/echarts').echarts | null>(null);
+  const [chartReady, setChartReady] = useState(0);
 
   useEffect(() => {
     localStorage.setItem('mt_treasury_view', viewMode);
@@ -127,24 +129,32 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
   const spread10y6m = treasury?.spread10y6mBp ?? null;
   const isInverted = spread10y2y !== null && spread10y2y < 0;
 
-  // Mount/dispose ECharts only when in 'curve' mode
+  // Dynamically load tree-shaken ECharts only when user switches to 'curve' mode
   useEffect(() => {
     if (viewMode !== 'curve') {
       chartInstRef.current?.dispose();
       chartInstRef.current = null;
       return;
     }
-    const el = chartElRef.current;
-    if (!el) return;
-    const chart = echarts.init(el, undefined, { renderer: 'canvas' });
-    chartInstRef.current = chart;
+    let cancelled = false;
+    let ro: ResizeObserver | null = null;
 
-    const ro = new ResizeObserver(() => chart.resize());
-    ro.observe(el);
+    import('../utils/echarts').then(({ echarts }) => {
+      if (cancelled) return;
+      const el = chartElRef.current;
+      if (!el) return;
+      echartsModRef.current = echarts;
+      const chart = echarts.init(el, undefined, { renderer: 'canvas' });
+      chartInstRef.current = chart;
+      ro = new ResizeObserver(() => chart.resize());
+      ro.observe(el);
+      setChartReady((n) => n + 1);
+    });
 
     return () => {
-      ro.disconnect();
-      chart.dispose();
+      cancelled = true;
+      ro?.disconnect();
+      chartInstRef.current?.dispose();
       chartInstRef.current = null;
     };
   }, [viewMode]);
@@ -152,7 +162,8 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
   useEffect(() => {
     if (viewMode !== 'curve') return;
     const chart = chartInstRef.current;
-    if (!chart || tenors.length === 0) return;
+    const echarts = echartsModRef.current;
+    if (!chart || !echarts || tenors.length === 0) return;
 
     const isDark = theme === 'dark';
     const xLabels = tenors.map((t) => t.tenor);
@@ -226,7 +237,7 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
       },
       series: [
         {
-          name: '昨收曲线',
+          name: tr.tooltipPrev,
           type: 'line',
           data: prevVals,
           smooth: 0.3,
@@ -234,7 +245,7 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
           lineStyle: { color: prevColor, width: 1.3, type: 'dashed' },
         },
         {
-          name: '当前收益率',
+          name: tr.tooltipCurr,
           type: 'line',
           data: currVals,
           smooth: 0.3,
@@ -262,7 +273,7 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
         onSelectTenor(tenors[params.dataIndex]);
       }
     });
-  }, [viewMode, tenors, theme, colorScheme, onSelectTenor, lang, tr]);
+  }, [viewMode, tenors, theme, colorScheme, onSelectTenor, lang, tr, chartReady]);
 
   return (
     <div className="surface-card rounded-lg p-2 xl:p-2.5 flex flex-col h-full min-h-0">
@@ -440,7 +451,7 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
                 <button
                   key={t.tenor}
                   onClick={() => onSelectTenor(t)}
-                  title={`点击查看美债 ${t.tenor} 走势（${t.source}）`}
+                  title={`${tr.treasuryPrefix} ${t.tenor} · ${tr.tooltipClickHint} (${translateSource(t.source, lang)})`}
                   className="rounded px-1 py-1 text-center cursor-pointer transition-colors hover:bg-sky-500/10"
                   style={{ backgroundColor: 'var(--bg-elevated)' }}
                 >
@@ -459,4 +470,4 @@ export const TreasuryCurveCard: React.FC<TreasuryCurveCardProps> = ({
       )}
     </div>
   );
-};
+});

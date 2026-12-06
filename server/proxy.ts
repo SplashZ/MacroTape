@@ -145,6 +145,21 @@ class ProxyManager {
       clearTimeout(timer);
     }
   }
+
+  /**
+   * Resilient global fetch: try proxy first if configured, fallback once to direct on network/timeout error
+   */
+  public async fetchGlobalResilient(url: string, init?: UndiciRequestInit, timeoutMs = 10000) {
+    const active = this.getActiveProxy();
+    try {
+      return await this.fetchGlobal(url, init, timeoutMs);
+    } catch (err) {
+      if (active) {
+        return await this.fetchDirect(url, init, timeoutMs);
+      }
+      throw err;
+    }
+  }
 }
 
 export const proxyManager = new ProxyManager();

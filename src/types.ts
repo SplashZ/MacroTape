@@ -70,9 +70,108 @@ export interface TreasuryCurveData {
   updatedAt: number;
 }
 
+export type AiChainTier = 'compute' | 'memory' | 'token';
+
+export type AiChainMetricId =
+  | 'ai_h100'
+  | 'ai_b200'
+  | 'ai_dxi'
+  | 'ai_ddr5'
+  | 'ai_token_flagship'
+  | 'ai_token_open';
+
+export interface AiChainHistoryPoint {
+  date: string;
+  value: number;
+  subValue?: number | null;
+  high?: number | null;
+  low?: number | null;
+  changePct?: number | null;
+}
+
+export interface AiChainMetricSummary {
+  id: AiChainMetricId;
+  tier: AiChainTier;
+  nameZh: string;
+  nameEn: string;
+  shortCode: string;
+  value: number | null;
+  prevValue: number | null;
+  change: number | null;
+  changePct: number | null;
+  high: number | null;
+  low: number | null;
+  decimals: number;
+  currency?: string;
+  unit?: string;
+  subLabelZh?: string;
+  subLabelEn?: string;
+  subValueTextZh?: string;
+  subValueTextEn?: string;
+  subChangePct?: number | null;
+  source: string;
+  sourceDate: string | null;
+  updatedAt: number;
+  stale: boolean;
+  sparkline: number[];
+  rangeBar?: {
+    lowLabel: string;
+    highLabel: string;
+    pct: number;
+  };
+}
+
+export interface AiChainFeedHealth {
+  ok: boolean;
+  source: string;
+  updatedAt: number | null;
+  sourceDate: string | null;
+  stale: boolean;
+  error?: string;
+}
+
+export interface AiChainSnapshot {
+  metrics: AiChainMetricSummary[];
+  scissorsRatio: number | null;
+  scissorsChangePct: number | null;
+  feeds: {
+    compute: AiChainFeedHealth;
+    memory: AiChainFeedHealth;
+    token: AiChainFeedHealth;
+  };
+  updatedAt: number;
+}
+
+export interface AiChainConstituentColumn {
+  key: string;
+  labelZh: string;
+  labelEn: string;
+  align?: 'left' | 'right';
+}
+
+export interface AiChainConstituentRow {
+  id: string;
+  cells: Record<string, string | number | null>;
+  highlight?: boolean;
+  badge?: string;
+}
+
+export interface AiChainDetailResponse {
+  metric: AiChainMetricSummary;
+  methodologyZh: string;
+  methodologyEn: string;
+  sourceUrl: string;
+  history: AiChainHistoryPoint[];
+  constituentsTitleZh: string;
+  constituentsTitleEn: string;
+  columns: AiChainConstituentColumn[];
+  rows: AiChainConstituentRow[];
+}
+
 export interface SnapshotPayload {
   quotes: Record<string, QuoteData>;
   treasury: TreasuryCurveData;
+  aiChain?: AiChainSnapshot;
   serverTime: number;
   proxyInfo: {
     mode: 'auto' | 'manual' | 'direct';

@@ -7,6 +7,17 @@ export function useMarketStream(watchlist: AssetDefinition[]) {
   const [refreshing, setRefreshing] = useState(false);
   const [tickFlashes, setTickFlashes] = useState<Record<string, 'up' | 'down'>>({});
   const prevPricesRef = useRef<Record<string, number>>({});
+  const prevSnapRef = useRef<SnapshotPayload | null>(null);
+  const flashTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  // Clean up any pending flash timers on unmount
+  useEffect(() => {
+    const timers = flashTimersRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
 
   // Sync custom watchlist definitions to backend whenever watchlist changes
   useEffect(() => {
@@ -18,7 +29,49 @@ export function useMarketStream(watchlist: AssetDefinition[]) {
     }).catch(() => {});
   }, [watchlist]);
 
-  const applySnapshot = useCallback((next: SnapshotPayload) => {
+  const applySnapshot = useCallback((incoming: SnapshotPayload) => {
+    const prevSnap = prevSnapRef.current;
+
+    // Preserve unchanged object references so React.memo skips unaffected cards on 3s crypto ticks
+    let next: SnapshotPayload = incoming;
+    if (prevSnap) {
+      const stabilizedQuotes: SnapshotPayload['quotes'] = {};
+      for (const [id, q] of Object.entries(incoming.quotes)) {
+        const prevQ = prevSnap.quotes[id];
+        if (
+          prevQ &&
+          prevQ.updatedAt === q.updatedAt &&
+          prevQ.price === q.price &&
+          prevQ.changePct === q.changePct &&
+          prevQ.sparkline.length === q.sparkline.length
+        ) {
+          stabilizedQuotes[id] = prevQ;
+        } else {
+          stabilizedQuotes[id] = q;
+        }
+      }
+
+      const treasury =
+        prevSnap.treasury.updatedAt === incoming.treasury.updatedAt
+          ? prevSnap.treasury
+          : incoming.treasury;
+
+      const aiChain =
+        prevSnap.aiChain &&
+        incoming.aiChain &&
+        prevSnap.aiChain.updatedAt === incoming.aiChain.updatedAt
+          ? prevSnap.aiChain
+          : incoming.aiChain;
+
+      next = {
+        ...incoming,
+        quotes: stabilizedQuotes,
+        treasury,
+        aiChain,
+      };
+    }
+    prevSnapRef.current = next;
+
     const flashes: Record<string, 'up' | 'down'> = {};
     for (const [id, q] of Object.entries(next.quotes)) {
       if (q.price === null) continue;
@@ -36,13 +89,21 @@ export function useMarketStream(watchlist: AssetDefinition[]) {
 
     if (Object.keys(flashes).length > 0) {
       setTickFlashes((old) => ({ ...old, ...flashes }));
-      setTimeout(() => {
-        setTickFlashes((old) => {
-          const copy = { ...old };
-          for (const id of Object.keys(flashes)) delete copy[id];
-          return copy;
-        });
-      }, 2400);
+      const timers = flashTimersRef.current;
+      for (const id of Object.keys(flashes)) {
+        const existing = timers.get(id);
+        if (existing) clearTimeout(existing);
+        const timer = setTimeout(() => {
+          timers.delete(id);
+          setTickFlashes((old) => {
+            if (!(id in old)) return old;
+            const copy = { ...old };
+            delete copy[id];
+            return copy;
+          });
+        }, 2400);
+        timers.set(id, timer);
+      }
     }
 
     setSnapshot(next);

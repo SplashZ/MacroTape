@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, BellOff, Plus, Trash2, Volume2, X } from 'lucide-react';
-import type { AlertCondition, AlertRule, AssetDefinition, Lang, QuoteData, TriggeredAlertEvent } from '../types';
+import type { AiChainSnapshot, AlertCondition, AlertRule, AssetDefinition, Lang, QuoteData, TriggeredAlertEvent } from '../types';
 import { formatPrice } from '../utils/format';
 import { getAssetDisplayName, TEXT } from '../utils/i18n';
 
@@ -10,6 +10,7 @@ interface AlertsDrawerProps {
   initialAssetId?: string | null;
   watchlist: AssetDefinition[];
   quotes?: Record<string, QuoteData>;
+  aiChain?: AiChainSnapshot;
   rules: AlertRule[];
   events: TriggeredAlertEvent[];
   onClose: () => void;
@@ -27,6 +28,7 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
   initialAssetId,
   watchlist,
   quotes,
+  aiChain,
   rules,
   events,
   onClose,
@@ -41,28 +43,48 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
   const [threshold, setThreshold] = useState('');
   const [sound, setSound] = useState(true);
 
+  const aiMetrics = aiChain?.metrics ?? [];
+
   useEffect(() => {
     if (initialAssetId) {
       setAssetId(initialAssetId);
       const q = quotes?.[initialAssetId];
       if (q?.price != null) {
         setThreshold(String(Number((q.price * 1.01).toFixed(q.decimals))));
+      } else {
+        const m = aiMetrics.find((item) => item.id === initialAssetId);
+        if (m?.value != null) {
+          setThreshold(String(Number((m.value * 1.01).toFixed(m.decimals))));
+        }
       }
     }
   }, [initialAssetId, open]);
 
   if (!open) return null;
 
-  const selectedAsset = watchlist.find((a) => a.id === assetId) ?? watchlist[0];
-  const currentQuote = selectedAsset ? quotes?.[selectedAsset.id] : undefined;
+  const selectedAsset = watchlist.find((a) => a.id === assetId);
+  const selectedAiMetric = !selectedAsset ? aiMetrics.find((m) => m.id === assetId) : undefined;
+  const fallbackAsset = !selectedAsset && !selectedAiMetric ? watchlist[0] : selectedAsset;
+  const selectedId = fallbackAsset?.id ?? selectedAiMetric?.id ?? '';
+  const selectedDecimals = fallbackAsset?.decimals ?? selectedAiMetric?.decimals ?? 2;
+  const currentPrice = fallbackAsset
+    ? quotes?.[fallbackAsset.id]?.price
+    : selectedAiMetric?.value;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const num = Number(threshold);
-    if (!selectedAsset || !Number.isFinite(num)) return;
+    if (!selectedId || !Number.isFinite(num)) return;
+    const assetName = fallbackAsset
+      ? getAssetDisplayName(fallbackAsset, lang)
+      : selectedAiMetric
+      ? lang === 'zh'
+        ? selectedAiMetric.nameZh
+        : selectedAiMetric.nameEn
+      : selectedId;
     onAddRule({
-      assetId: selectedAsset.id,
-      assetName: getAssetDisplayName(selectedAsset, lang),
+      assetId: selectedId,
+      assetName,
       condition,
       threshold: num,
       enabled: true,
@@ -98,7 +120,7 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
         <form onSubmit={handleSubmit} className="p-3.5 border-b space-y-2.5 shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="grid grid-cols-2 gap-2">
             <select
-              value={selectedAsset?.id ?? ''}
+              value={selectedId}
               onChange={(e) => setAssetId(e.target.value)}
               className="h-8 px-2 rounded-md border text-xs outline-none"
               style={{
@@ -107,11 +129,22 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
                 color: 'var(--text-primary)',
               }}
             >
-              {watchlist.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {getAssetDisplayName(a, lang)} ({a.shortCode})
-                </option>
-              ))}
+              <optgroup label={t.alertGroupWatchlist}>
+                {watchlist.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {getAssetDisplayName(a, lang)} ({a.shortCode})
+                  </option>
+                ))}
+              </optgroup>
+              {aiMetrics.length > 0 && (
+                <optgroup label={t.alertGroupAiSpot}>
+                  {aiMetrics.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {lang === 'zh' ? m.nameZh : m.nameEn} ({m.shortCode})
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
 
             <select
@@ -141,7 +174,7 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
               onChange={(e) => setThreshold(e.target.value)}
               placeholder={
                 condition.startsWith('price')
-                  ? `${t.currentPriceHint} ${formatPrice(currentQuote?.price, selectedAsset?.decimals ?? 2)}`
+                  ? `${t.currentPriceHint} ${formatPrice(currentPrice, selectedDecimals)}`
                   : t.pctHint
               }
               className="flex-1 h-8 px-2.5 rounded-md border text-xs font-mono-num outline-none"
@@ -175,7 +208,14 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
             )}
             {rules.map((r) => {
               const assetObj = watchlist.find((a) => a.id === r.assetId);
-              const name = assetObj ? getAssetDisplayName(assetObj, lang) : r.assetName;
+              const aiObj = !assetObj ? aiMetrics.find((m) => m.id === r.assetId) : undefined;
+              const name = assetObj
+                ? getAssetDisplayName(assetObj, lang)
+                : aiObj
+                ? lang === 'zh'
+                  ? aiObj.nameZh
+                  : aiObj.nameEn
+                : r.assetName;
               return (
                 <div
                   key={r.id}

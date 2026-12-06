@@ -1,3 +1,4 @@
+import { aiChainEngine } from './aiChainEngine.ts';
 import { DEFAULT_ASSETS, TREASURY_TENORS } from './catalog.ts';
 import {
   fetchEastMoneyKline,
@@ -108,6 +109,7 @@ export class MarketEngine {
   private domesticOk = true;
   private isPollingMain = false;
   private isPollingCrypto = false;
+  private unsubAiChain: (() => void) | null = null;
 
   constructor() {
     for (const def of DEFAULT_ASSETS) {
@@ -120,6 +122,11 @@ export class MarketEngine {
       this.refreshSparklines(true).catch(() => {});
     });
     this.pollCrypto().catch(() => {});
+
+    this.unsubAiChain = aiChainEngine.onChange(() => {
+      this.emit();
+    });
+    aiChainEngine.start();
 
     this.restartTimers();
     this.sparkTimer = setInterval(() => {
@@ -134,6 +141,9 @@ export class MarketEngine {
     this.mainTimer = null;
     this.cryptoTimer = null;
     this.sparkTimer = null;
+    this.unsubAiChain?.();
+    this.unsubAiChain = null;
+    aiChainEngine.stop();
     this.listeners.clear();
   }
 
@@ -158,18 +168,38 @@ export class MarketEngine {
   }
 
   public registerAssets(customDefs: AssetDefinition[]) {
+    if (customDefs.length === 0) return;
     let added = false;
+    const incomingIds = new Set<string>();
+
     for (const def of customDefs) {
       if (!def.id || !def.providerCode) continue;
+      incomingIds.add(def.id);
       if (!this.assets.has(def.id)) {
         this.assets.set(def.id, def);
         added = true;
       }
     }
+
+    // Prune removed custom/preset assets so stale quotes don't accumulate in memory or SSE
+    const defaultIds = new Set(DEFAULT_ASSETS.map((a) => a.id));
+    let removed = false;
+    for (const id of [...this.assets.keys()]) {
+      if (!defaultIds.has(id) && !incomingIds.has(id)) {
+        this.assets.delete(id);
+        this.quotes.delete(id);
+        this.sparklines.delete(id);
+        this.priceHistory.delete(id);
+        removed = true;
+      }
+    }
+
     if (added) {
       this.pollAll().catch(() => {});
       this.pollCrypto().catch(() => {});
       this.refreshSparklines(false).catch(() => {});
+    } else if (removed) {
+      this.emit();
     }
   }
 
@@ -538,6 +568,7 @@ export class MarketEngine {
     return {
       quotes: quotesObj,
       treasury: this.treasury,
+      aiChain: aiChainEngine.getSnapshot(),
       serverTime: Date.now(),
       proxyInfo: {
         mode: proxyManager.getMode(),

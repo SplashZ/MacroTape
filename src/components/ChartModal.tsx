@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as echarts from 'echarts';
 import { Bell, Loader2, X } from 'lucide-react';
 import type { ColorScheme, KlineResponse, Lang, ProviderType, QuoteData, ThemeMode } from '../types';
+import { echarts, type EChartsInstance } from '../utils/echarts';
 import { formatDelta, formatPct, formatPrice, getDirection } from '../utils/format';
 import { TEXT, translateSource } from '../utils/i18n';
 
@@ -20,6 +20,7 @@ export interface ChartTarget {
 interface ChartModalProps {
   lang: Lang;
   target: ChartTarget | null;
+  liveQuote?: QuoteData;
   theme: ThemeMode;
   colorScheme: ColorScheme;
   onClose: () => void;
@@ -31,6 +32,7 @@ const INTERVAL_KEYS: Array<'1m' | '5m' | '1d' | '1w'> = ['1m', '5m', '1d', '1w']
 export const ChartModal: React.FC<ChartModalProps> = ({
   lang,
   target,
+  liveQuote,
   theme,
   colorScheme,
   onClose,
@@ -42,12 +44,28 @@ export const ChartModal: React.FC<ChartModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const chartElRef = useRef<HTMLDivElement | null>(null);
-  const chartInstRef = useRef<echarts.ECharts | null>(null);
+  const chartInstRef = useRef<EChartsInstance | null>(null);
 
   useEffect(() => {
     if (!target) return;
     setInterval('1m');
   }, [target?.id]);
+
+  // Keyboard shortcuts 1/2/3/4 to switch 1m/5m/1d/1w intervals
+  useEffect(() => {
+    if (!target) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < INTERVAL_KEYS.length) {
+        setInterval(INTERVAL_KEYS[idx]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [target]);
 
   useEffect(() => {
     if (!target) return;
@@ -262,7 +280,7 @@ export const ChartModal: React.FC<ChartModalProps> = ({
 
   if (!target) return null;
 
-  const q = target.quote;
+  const q = liveQuote ?? target.quote;
   const dir = getDirection(q?.changePct);
   const priceColor =
     dir === 'up' ? 'var(--color-up)' : dir === 'down' ? 'var(--color-down)' : 'var(--text-primary)';
@@ -330,10 +348,11 @@ export const ChartModal: React.FC<ChartModalProps> = ({
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-1">
-            {INTERVAL_KEYS.map((key) => (
+            {INTERVAL_KEYS.map((key, idx) => (
               <button
                 key={key}
                 onClick={() => setInterval(key)}
+                title={`${t.intervals[key]} (${idx + 1})`}
                 className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
                   interval === key ? 'bg-sky-500 text-white' : 'hover:bg-slate-500/15'
                 }`}

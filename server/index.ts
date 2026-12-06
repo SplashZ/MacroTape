@@ -5,11 +5,12 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { aiChainEngine } from './aiChainEngine.ts';
 import { DEFAULT_ASSETS } from './catalog.ts';
 import { marketEngine } from './marketEngine.ts';
 import { searchEastMoneySymbols } from './providers/eastmoney.ts';
 import { proxyManager, type ProxyMode } from './proxy.ts';
-import type { AssetDefinition } from './types.ts';
+import type { AiChainMetricId, AssetDefinition } from './types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE_PORT = Number(process.env.PORT ?? 3088);
@@ -19,7 +20,22 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+const sseClients = new Set<express.Response>();
 let activeClients = 0;
+
+// Serialize once per tick and broadcast to all connected SSE clients
+marketEngine.subscribe((payload) => {
+  if (sseClients.size === 0) return;
+  const frame = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(frame);
+    } catch {
+      sseClients.delete(client);
+      activeClients = sseClients.size;
+    }
+  }
+});
 
 // 0. Health check (distinguishes existing MacroTape instance & reports open browser tabs)
 app.get('/api/health', (_req, res) => {
@@ -43,23 +59,20 @@ app.get('/api/stream', (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
-  activeClients++;
+  sseClients.add(res);
+  activeClients = sseClients.size;
 
   // Send immediate initial snapshot
   res.write(`data: ${JSON.stringify(marketEngine.getSnapshot())}\n\n`);
-
-  const unsub = marketEngine.subscribe((payload) => {
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
-  });
 
   const keepalive = setInterval(() => {
     res.write(': ping\n\n');
   }, 20_000);
 
   res.on('close', () => {
-    activeClients = Math.max(0, activeClients - 1);
     clearInterval(keepalive);
-    unsub();
+    sseClients.delete(res);
+    activeClients = sseClients.size;
   });
 });
 
@@ -96,6 +109,17 @@ app.get('/api/kline', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }
+});
+
+// 5b. AI Spot Chain on-demand detail (full history + projected constituent table)
+app.get('/api/ai-chain/detail', (req, res) => {
+  const id = String(req.query.id ?? '') as AiChainMetricId;
+  const detail = aiChainEngine.getDetail(id);
+  if (!detail) {
+    res.status(404).json({ error: 'Unknown AI chain metric id' });
+    return;
+  }
+  res.json(detail);
 });
 
 // 6. Global symbol search (EastMoney domestic direct + built-in crypto shortcuts)
@@ -148,6 +172,7 @@ app.post('/api/config', (req, res) => {
   if (proxyMode === 'auto' || proxyMode === 'manual' || proxyMode === 'direct') {
     proxyManager.setConfig(proxyMode as ProxyMode, manualProxy ?? null);
     marketEngine.pollCrypto().catch(() => {});
+    aiChainEngine.refreshIfCooledDown(true).catch(() => {});
   }
   if (typeof pollIntervalMs === 'number' && Number.isFinite(pollIntervalMs)) {
     marketEngine.setPollInterval(pollIntervalMs);
@@ -161,7 +186,11 @@ app.post('/api/config', (req, res) => {
 
 // 8. Manual refresh trigger
 app.post('/api/refresh', async (_req, res) => {
-  await Promise.allSettled([marketEngine.pollAll(), marketEngine.pollCrypto()]);
+  await Promise.allSettled([
+    marketEngine.pollAll(),
+    marketEngine.pollCrypto(),
+    aiChainEngine.refreshIfCooledDown(false),
+  ]);
   res.json(marketEngine.getSnapshot());
 });
 

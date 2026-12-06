@@ -11,12 +11,15 @@ interface AssetCardProps {
   flash?: 'up' | 'down';
   hasAlert?: boolean;
   compact?: boolean;
-  onClick: () => void;
-  onQuickAlert: (e: React.MouseEvent) => void;
-  onRemove: (e: React.MouseEvent) => void;
-  onDragStart: () => void;
-  onDragOver: (e: React.DragEvent) => void;
-  onDrop: () => void;
+  isDragging?: boolean;
+  isDragOver?: boolean;
+  onSelect: (asset: AssetDefinition) => void;
+  onQuickAlert: (id: string, e: React.MouseEvent) => void;
+  onRemove: (id: string, e: React.MouseEvent) => void;
+  onDragStart: (id: string) => void;
+  onDragEnter: (id: string) => void;
+  onDragEnd: () => void;
+  onDrop: (id: string) => void;
 }
 
 const SparklineSvg: React.FC<{
@@ -98,18 +101,21 @@ const SparklineSvg: React.FC<{
   );
 });
 
-export const AssetCard: React.FC<AssetCardProps> = ({
+export const AssetCard: React.FC<AssetCardProps> = React.memo(({
   lang,
   asset,
   quote,
   flash,
   hasAlert,
   compact,
-  onClick,
+  isDragging,
+  isDragOver,
+  onSelect,
   onQuickAlert,
   onRemove,
   onDragStart,
-  onDragOver,
+  onDragEnter,
+  onDragEnd,
   onDrop,
 }) => {
   const t = TEXT[lang];
@@ -147,13 +153,20 @@ export const AssetCard: React.FC<AssetCardProps> = ({
   return (
     <div
       draggable
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      onClick={onClick}
+      onDragStart={() => onDragStart(asset.id)}
+      onDragEnter={() => onDragEnter(asset.id)}
+      onDragOver={(e) => e.preventDefault()}
+      onDragEnd={onDragEnd}
+      onDrop={(e) => {
+        e.preventDefault();
+        onDrop(asset.id);
+      }}
+      onClick={() => onSelect(asset)}
       className={`group surface-card relative rounded-lg cursor-pointer select-none flex flex-col justify-between min-h-0 h-full overflow-hidden ${
         compact ? 'px-2 py-1.5 xl:px-2.5 xl:py-2' : 'px-2.5 py-2 xl:px-3 xl:py-2.5'
-      } ${flash === 'up' ? 'flash-up' : flash === 'down' ? 'flash-down' : ''}`}
+      } ${flash === 'up' ? 'flash-up' : flash === 'down' ? 'flash-down' : ''} ${
+        isDragging ? 'opacity-45 scale-[0.98]' : ''
+      } ${isDragOver ? 'ring-2 ring-sky-400/80 border-sky-400/70' : ''}`}
     >
       {/* Top Row: Name + Short Code + Status + Hover Actions */}
       <div className="flex items-center justify-between gap-1 shrink-0 min-w-0">
@@ -189,14 +202,14 @@ export const AssetCard: React.FC<AssetCardProps> = ({
           {/* Quick Hover Actions */}
           <div className="hidden group-hover:flex items-center gap-0.5">
             <button
-              onClick={onQuickAlert}
+              onClick={(e) => onQuickAlert(asset.id, e)}
               title={t.cardSetAlert}
               className="p-0.5 rounded hover:bg-amber-500/20 text-amber-400 cursor-pointer"
             >
               <Bell className="w-3 h-3" />
             </button>
             <button
-              onClick={onRemove}
+              onClick={(e) => onRemove(asset.id, e)}
               title={t.cardRemove}
               className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer"
             >
@@ -274,4 +287,4 @@ export const AssetCard: React.FC<AssetCardProps> = ({
       </div>
     </div>
   );
-};
+});

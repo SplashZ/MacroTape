@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { RotateCcw, Save, ShieldCheck, X } from 'lucide-react';
-import type { Lang, SnapshotPayload } from '../types';
+import type { AiChainFeedHealth, AiChainSnapshot, Lang, SnapshotPayload } from '../types';
 import { TEXT, translateSource } from '../utils/i18n';
 
 interface SettingsModalProps {
   lang: Lang;
   open: boolean;
   proxyInfo?: SnapshotPayload['proxyInfo'];
+  aiFeeds?: AiChainSnapshot['feeds'];
   onClose: () => void;
   onResetWatchlist: () => void;
 }
@@ -15,6 +16,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   lang,
   open,
   proxyInfo,
+  aiFeeds,
   onClose,
   onResetWatchlist,
 }) => {
@@ -109,6 +111,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span className="opacity-70">{t.activeProxyLabel}</span>
               <span className="font-mono-num shrink-0">{proxyInfo?.activeProxy ?? t.noProxy}</span>
             </div>
+            {aiFeeds && (
+              <div className="pt-1.5 mt-1.5 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
+                {(
+                  [
+                    { label: t.aiFeedsCompute, feed: aiFeeds.compute },
+                    { label: t.aiFeedsMemory, feed: aiFeeds.memory },
+                    { label: t.aiFeedsToken, feed: aiFeeds.token },
+                  ] as Array<{ label: string; feed: AiChainFeedHealth }>
+                ).map(({ label, feed }) => (
+                  <div key={label} className="flex justify-between gap-2 text-[11px]">
+                    <span className="opacity-65 truncate">{label}</span>
+                    <span
+                      className={`font-mono-num shrink-0 font-medium ${
+                        feed.ok
+                          ? 'text-emerald-400'
+                          : feed.sourceDate
+                          ? 'text-amber-400'
+                          : 'opacity-55'
+                      }`}
+                      title={feed.error}
+                    >
+                      {feed.ok
+                        ? `${t.aiFeedLive}${feed.sourceDate ? ` · ${feed.sourceDate.slice(5)}` : ''}`
+                        : feed.sourceDate
+                        ? `${t.aiFeedCached} (${feed.sourceDate.slice(5)})`
+                        : t.aiFeedInit}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Proxy Mode */}
