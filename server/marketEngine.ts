@@ -127,6 +127,16 @@ export class MarketEngine {
     }, 180_000);
   }
 
+  public stop() {
+    if (this.mainTimer) clearInterval(this.mainTimer);
+    if (this.cryptoTimer) clearInterval(this.cryptoTimer);
+    if (this.sparkTimer) clearInterval(this.sparkTimer);
+    this.mainTimer = null;
+    this.cryptoTimer = null;
+    this.sparkTimer = null;
+    this.listeners.clear();
+  }
+
   private restartTimers() {
     if (this.mainTimer) clearInterval(this.mainTimer);
     if (this.cryptoTimer) clearInterval(this.cryptoTimer);

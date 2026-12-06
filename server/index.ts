@@ -165,9 +165,45 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, '127.0.0.1', () => {
+const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`[MacroTape] Backend running at http://127.0.0.1:${PORT}`);
   console.log(
     `[MacroTape] Proxy mode=${proxyManager.getMode()} activeProxy=${proxyManager.getActiveProxy() ?? 'direct'}`
   );
 });
+
+let shuttingDown = false;
+function gracefulShutdown(reason: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[MacroTape] Shutting down (${reason})...`);
+  marketEngine.stop();
+  server.closeAllConnections?.();
+  server.close(() => {
+    process.exit(0);
+  });
+  // Force exit safety net in case keep-alive sockets linger
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
+  process.on(sig, () => gracefulShutdown(sig));
+}
+
+// Parent-PID watchdog: if the launching terminal/shell window is closed directly
+// without Ctrl+C, exit automatically once the parent process disappears.
+const parentPid = process.ppid;
+if (parentPid > 1 && process.env.MACROTAPE_NO_PARENT_WATCH !== '1') {
+  const watchdog = setInterval(() => {
+    try {
+      process.kill(parentPid, 0);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ESRCH') {
+        clearInterval(watchdog);
+        gracefulShutdown(`parent-exit:${parentPid}`);
+      }
+    }
+  }, 1500);
+  watchdog.unref();
+}
