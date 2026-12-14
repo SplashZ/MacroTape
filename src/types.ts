@@ -1,6 +1,6 @@
 export type AssetGroup = 'commodities' | 'fx' | 'indices' | 'semis' | 'crypto' | 'custom';
-export type ProviderType = 'eastmoney' | 'wscn' | 'crypto';
-export type MarketStatus = 'open' | 'pre' | 'closed' | '24h';
+export type ProviderType = 'eastmoney' | 'wscn' | 'crypto' | 'jintou' | 'indium';
+export type MarketStatus = 'open' | 'pre' | 'closed' | '24h' | 'daily';
 export type ColorScheme = 'cn' | 'us'; // cn = 红涨绿跌, us = 绿涨红跌
 export type ThemeMode = 'dark' | 'light';
 export type DensityMode = 'fit' | 'spacious';
@@ -13,10 +13,21 @@ export interface AssetDefinition {
   group: AssetGroup;
   provider: ProviderType;
   providerCode: string;
+  fallbackEmCode?: string;
   decimals: number;
   unit?: string;
   currency?: string;
-  session: 'us_equity' | 'us_futures' | 'kr_equity' | 'jp_equity' | 'hk_equity' | 'fx' | 'crypto' | 'a50' | 'vix';
+  session:
+    | 'us_equity'
+    | 'us_futures'
+    | 'kr_equity'
+    | 'jp_equity'
+    | 'hk_equity'
+    | 'fx'
+    | 'crypto'
+    | 'a50'
+    | 'vix'
+    | 'daily';
   subProviderCode?: string;
   subLabel?: string;
 }
@@ -46,6 +57,7 @@ export interface QuoteData {
     price: number;
     changePct: number | null;
   };
+  subText?: string;
   rapidMove?: 'up' | 'down' | null;
 }
 

@@ -7,6 +7,8 @@ import {
 } from './providers/eastmoney.ts';
 import { fetchWscnKline, fetchWscnQuotes } from './providers/wscn.ts';
 import { fetchCryptoKline, fetchCryptoQuotes, fetchCryptoSparkline } from './providers/crypto.ts';
+import { fetchJinTouKline, fetchJinTouQuotes, fetchJinTouSparkline } from './providers/jintou.ts';
+import { fetchIndiumKline, fetchIndiumQuote } from './providers/indium.ts';
 import { proxyManager } from './proxy.ts';
 import type {
   AssetDefinition,
@@ -22,6 +24,7 @@ type Listener = (payload: SnapshotPayload) => void;
 
 function computeMarketStatus(session: AssetDefinition['session'], now = new Date()): MarketStatus {
   if (session === 'crypto') return '24h';
+  if (session === 'daily') return 'daily';
 
   const day = now.getUTCDay(); // 0=Sun, 6=Sat
   const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
@@ -105,10 +108,14 @@ export class MarketEngine {
   private mainTimer: NodeJS.Timeout | null = null;
   private cryptoTimer: NodeJS.Timeout | null = null;
   private sparkTimer: NodeJS.Timeout | null = null;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private activeClientCount = 0;
+  private sleeping = false;
   private cryptoSource = '初始化中';
   private domesticOk = true;
   private isPollingMain = false;
   private isPollingCrypto = false;
+  private isPollingJinTou = false;
   private unsubAiChain: (() => void) | null = null;
 
   constructor() {
@@ -121,6 +128,7 @@ export class MarketEngine {
     this.pollAll().then(() => {
       this.refreshSparklines(true).catch(() => {});
     });
+    this.pollJinTou().catch(() => {});
     this.pollCrypto().catch(() => {});
 
     this.unsubAiChain = aiChainEngine.onChange(() => {
@@ -138,28 +146,70 @@ export class MarketEngine {
     if (this.mainTimer) clearInterval(this.mainTimer);
     if (this.cryptoTimer) clearInterval(this.cryptoTimer);
     if (this.sparkTimer) clearInterval(this.sparkTimer);
+    if (this.idleTimer) clearTimeout(this.idleTimer);
     this.mainTimer = null;
     this.cryptoTimer = null;
     this.sparkTimer = null;
+    this.idleTimer = null;
     this.unsubAiChain?.();
     this.unsubAiChain = null;
     aiChainEngine.stop();
     this.listeners.clear();
   }
 
+  /**
+   * Pause high-frequency polling when 0 browser tabs are open for >30s;
+   * wake immediately on first client reconnect.
+   */
+  public setActiveClients(count: number) {
+    this.activeClientCount = Math.max(0, count);
+    if (this.activeClientCount > 0) {
+      if (this.idleTimer) {
+        clearTimeout(this.idleTimer);
+        this.idleTimer = null;
+      }
+      if (this.sleeping) {
+        this.sleeping = false;
+        this.pollAll().catch(() => {});
+        this.pollJinTou().catch(() => {});
+        this.pollCrypto().catch(() => {});
+        this.restartTimers();
+      }
+    } else if (!this.sleeping && !this.idleTimer) {
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = null;
+        if (this.activeClientCount === 0) {
+          this.sleeping = true;
+          if (this.mainTimer) clearInterval(this.mainTimer);
+          if (this.cryptoTimer) clearInterval(this.cryptoTimer);
+          this.mainTimer = null;
+          this.cryptoTimer = null;
+        }
+      }, 30_000);
+    }
+  }
+
   private restartTimers() {
     if (this.mainTimer) clearInterval(this.mainTimer);
     if (this.cryptoTimer) clearInterval(this.cryptoTimer);
+    if (this.sleeping) {
+      this.mainTimer = null;
+      this.cryptoTimer = null;
+      return;
+    }
     this.mainTimer = setInterval(() => {
       this.pollAll().catch(() => {});
     }, this.pollIntervalMs);
     this.cryptoTimer = setInterval(() => {
       this.pollCrypto().catch(() => {});
+      this.pollJinTou().catch(() => {});
     }, this.cryptoIntervalMs);
   }
 
   public setPollInterval(ms: number) {
     this.pollIntervalMs = Math.max(3000, Math.min(60000, ms));
+    // Scale crypto cadence proportionally when user slows refresh (3s->3s, 6s->3s, 10s->5s, 30s->15s)
+    this.cryptoIntervalMs = Math.max(3000, Math.round(this.pollIntervalMs / 2));
     this.restartTimers();
   }
 
@@ -196,6 +246,7 @@ export class MarketEngine {
 
     if (added) {
       this.pollAll().catch(() => {});
+      this.pollJinTou().catch(() => {});
       this.pollCrypto().catch(() => {});
       this.refreshSparklines(false).catch(() => {});
     } else if (removed) {
@@ -255,11 +306,15 @@ export class MarketEngine {
     try {
       const emAssets: AssetDefinition[] = [];
       const wscnAssets: AssetDefinition[] = [];
+      const jintouFallbackAssets: AssetDefinition[] = [];
+      const indiumAssets: AssetDefinition[] = [];
       const wscnSubCodes = new Set<string>();
 
       for (const def of this.assets.values()) {
         if (def.provider === 'eastmoney') emAssets.push(def);
         if (def.provider === 'wscn') wscnAssets.push(def);
+        if (def.provider === 'jintou' && def.fallbackEmCode) jintouFallbackAssets.push(def);
+        if (def.provider === 'indium') indiumAssets.push(def);
         if (def.subProviderCode) wscnSubCodes.add(def.subProviderCode);
       }
 
@@ -267,17 +322,98 @@ export class MarketEngine {
       const emTreasuryCodes = TREASURY_TENORS.map((t) => t.emCode).filter(Boolean) as string[];
       const wscnTreasuryCodes = TREASURY_TENORS.map((t) => t.wscnCode).filter(Boolean) as string[];
 
-      const allEmCodes = [...new Set([...emAssets.map((a) => a.providerCode), ...emTreasuryCodes])];
+      const allEmCodes = [
+        ...new Set([
+          ...emAssets.map((a) => a.providerCode),
+          ...jintouFallbackAssets.map((a) => a.fallbackEmCode!),
+          ...emTreasuryCodes,
+        ]),
+      ];
       const allWscnCodes = [
         ...new Set([...wscnAssets.map((a) => a.providerCode), ...wscnSubCodes, ...wscnTreasuryCodes]),
       ];
 
-      const [emMap, wscnMap] = await Promise.all([
+      const [emMap, wscnMap, indiumRaw] = await Promise.all([
         fetchEastMoneyQuotes(allEmCodes).catch(() => new Map()),
         fetchWscnQuotes(allWscnCodes).catch(() => new Map()),
+        indiumAssets.length > 0 ? fetchIndiumQuote(false).catch(() => null) : Promise.resolve(null),
       ]);
 
       this.domesticOk = emMap.size > 0 || wscnMap.size > 0;
+
+      // Fallback populate JinTou assets from EastMoney only if fast feed hasn't populated them recently (>30s stale)
+      for (const def of jintouFallbackAssets) {
+        const existing = this.quotes.get(def.id);
+        if (
+          existing &&
+          (existing.source === '新浪实时' || existing.source === '金投网') &&
+          now - existing.updatedAt < 30_000
+        ) {
+          continue;
+        }
+        const raw = emMap.get(def.fallbackEmCode!);
+        if (!raw) continue;
+        const rapidMove = raw.price !== null ? this.detectRapidMove(def.id, def.group, raw.price) : null;
+        this.quotes.set(def.id, {
+          id: def.id,
+          name: def.name,
+          shortCode: def.shortCode,
+          group: def.group,
+          provider: def.provider,
+          providerCode: def.providerCode,
+          price: raw.price,
+          prevClose: raw.prevClose,
+          change: raw.change,
+          changePct: raw.changePct,
+          high: raw.high,
+          low: raw.low,
+          decimals: def.decimals,
+          unit: def.unit,
+          currency: def.currency,
+          status: computeMarketStatus(def.session),
+          source: '东方财富(兜底)',
+          updatedAt: now,
+          sparkline: this.withLiveSparkline(def.id, raw.price),
+          rapidMove,
+        });
+      }
+
+      // Update Indium daily spot benchmark
+      if (indiumRaw) {
+        for (const def of indiumAssets) {
+          const mStr =
+            indiumRaw.monthlyPct !== null
+              ? `${indiumRaw.monthlyPct >= 0 ? '+' : ''}${indiumRaw.monthlyPct.toFixed(1)}%`
+              : '--';
+          const yStr =
+            indiumRaw.yearlyPct !== null
+              ? `${indiumRaw.yearlyPct >= 0 ? '+' : ''}${indiumRaw.yearlyPct.toFixed(1)}%`
+              : '--';
+          this.quotes.set(def.id, {
+            id: def.id,
+            name: def.name,
+            shortCode: def.shortCode,
+            group: def.group,
+            provider: def.provider,
+            providerCode: def.providerCode,
+            price: indiumRaw.price,
+            prevClose: indiumRaw.prevClose,
+            change: indiumRaw.change,
+            changePct: indiumRaw.changePct,
+            high: null,
+            low: null,
+            decimals: def.decimals,
+            unit: def.unit,
+            currency: def.currency,
+            status: 'daily',
+            source: indiumRaw.source,
+            updatedAt: now,
+            sparkline: indiumRaw.sparkline,
+            subText: `1M ${mStr} · 1Y ${yStr}`,
+            rapidMove: null,
+          });
+        }
+      }
 
       // Update EastMoney assets
       for (const def of emAssets) {
@@ -399,6 +535,55 @@ export class MarketEngine {
     }
   }
 
+  public async pollJinTou() {
+    if (this.isPollingJinTou) return;
+    this.isPollingJinTou = true;
+    const now = Date.now();
+
+    try {
+      const jtAssets = [...this.assets.values()].filter((a) => a.provider === 'jintou');
+      if (jtAssets.length === 0) return;
+
+      const jtMap = await fetchJinTouQuotes(jtAssets.map((a) => a.providerCode));
+      if (jtMap.size === 0) return;
+
+      for (const def of jtAssets) {
+        const raw = jtMap.get(def.providerCode);
+        if (!raw || raw.price === null) continue;
+        const rapidMove = this.detectRapidMove(def.id, def.group, raw.price);
+
+        this.quotes.set(def.id, {
+          id: def.id,
+          name: def.name,
+          shortCode: def.shortCode,
+          group: def.group,
+          provider: def.provider,
+          providerCode: def.providerCode,
+          price: raw.price,
+          prevClose: raw.prevClose,
+          change: raw.change,
+          changePct: raw.changePct,
+          high: raw.high,
+          low: raw.low,
+          decimals: def.decimals,
+          unit: def.unit,
+          currency: def.currency,
+          status: computeMarketStatus(def.session),
+          source: raw.source ?? '金投网',
+          updatedAt: now,
+          sparkline: this.withLiveSparkline(def.id, raw.price),
+          rapidMove,
+        });
+      }
+
+      this.emit();
+    } catch {
+      // failover handled by EastMoney in pollAll()
+    } finally {
+      this.isPollingJinTou = false;
+    }
+  }
+
   public async pollCrypto() {
     if (this.isPollingCrypto) return;
     this.isPollingCrypto = true;
@@ -455,6 +640,11 @@ export class MarketEngine {
       try {
         if (def.provider === 'eastmoney') {
           pts = await fetchEastMoneySparkline(def.providerCode);
+        } else if (def.provider === 'jintou') {
+          pts = await fetchJinTouSparkline(def.providerCode);
+          if (pts.length < 4 && def.fallbackEmCode) {
+            pts = await fetchEastMoneySparkline(def.fallbackEmCode);
+          }
         } else if (def.provider === 'wscn') {
           const res5m = await fetchWscnKline(def.providerCode, '5m', 48);
           pts = res5m.bars.map((b) => b.close);
@@ -470,10 +660,12 @@ export class MarketEngine {
       }
 
       if (pts.length >= 2) {
-        this.sparklines.set(def.id, { data: pts, fetchedAt: Date.now() });
+        const ts = Date.now();
+        this.sparklines.set(def.id, { data: pts, fetchedAt: ts });
         const q = this.quotes.get(def.id);
         if (q) {
           q.sparkline = this.withLiveSparkline(def.id, q.price);
+          q.updatedAt = ts;
         }
       }
     });
@@ -501,10 +693,12 @@ export class MarketEngine {
         // ignore single tenor error
       }
       if (pts.length >= 2) {
-        this.sparklines.set(key, { data: pts, fetchedAt: Date.now() });
+        const ts = Date.now();
+        this.sparklines.set(key, { data: pts, fetchedAt: ts });
         const targetTenor = this.treasury.tenors.find((item) => item.tenor === t.tenor);
         if (targetTenor) {
           targetTenor.sparkline = this.withLiveSparkline(key, targetTenor.yield);
+          this.treasury.updatedAt = ts;
         }
       }
     });
@@ -525,6 +719,35 @@ export class MarketEngine {
     const code = def?.providerCode ?? fallbackCode ?? id;
     const name = def?.name ?? fallbackName ?? id;
 
+    if (provider === 'jintou') {
+      try {
+        const res = await fetchJinTouKline(code, interval);
+        if (res.bars.length > 0) {
+          return {
+            id,
+            name,
+            interval,
+            source: '金投网',
+            bars: res.bars,
+            prevClose: this.quotes.get(id)?.prevClose ?? res.prevClose,
+          };
+        }
+      } catch {
+        // fallback to EastMoney below
+      }
+      if (def?.fallbackEmCode) {
+        const res = await fetchEastMoneyKline(def.fallbackEmCode, interval);
+        return {
+          id,
+          name,
+          interval,
+          source: '东方财富(兜底)',
+          bars: res.bars,
+          prevClose: res.prevClose,
+        };
+      }
+    }
+
     if (provider === 'eastmoney') {
       const res = await fetchEastMoneyKline(code, interval);
       return {
@@ -534,6 +757,18 @@ export class MarketEngine {
         source: '东方财富',
         bars: res.bars,
         prevClose: res.prevClose,
+      };
+    }
+
+    if (provider === 'indium') {
+      const bars = await fetchIndiumKline();
+      return {
+        id,
+        name,
+        interval,
+        source: 'TradingEconomics 现货日更',
+        bars,
+        prevClose: bars.length > 1 ? bars[bars.length - 2].close : null,
       };
     }
 

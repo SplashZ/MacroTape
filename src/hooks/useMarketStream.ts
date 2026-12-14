@@ -38,12 +38,21 @@ export function useMarketStream(watchlist: AssetDefinition[]) {
       const stabilizedQuotes: SnapshotPayload['quotes'] = {};
       for (const [id, q] of Object.entries(incoming.quotes)) {
         const prevQ = prevSnap.quotes[id];
+        const sameSpark =
+          prevQ &&
+          prevQ.sparkline.length === q.sparkline.length &&
+          prevQ.sparkline[0] === q.sparkline[0] &&
+          prevQ.sparkline[prevQ.sparkline.length - 1] === q.sparkline[q.sparkline.length - 1];
         if (
           prevQ &&
           prevQ.updatedAt === q.updatedAt &&
           prevQ.price === q.price &&
           prevQ.changePct === q.changePct &&
-          prevQ.sparkline.length === q.sparkline.length
+          prevQ.high === q.high &&
+          prevQ.low === q.low &&
+          prevQ.status === q.status &&
+          prevQ.subQuote?.price === q.subQuote?.price &&
+          sameSpark
         ) {
           stabilizedQuotes[id] = prevQ;
         } else {
@@ -51,8 +60,19 @@ export function useMarketStream(watchlist: AssetDefinition[]) {
         }
       }
 
+      const sameTreasurySparks =
+        prevSnap.treasury.tenors.length === incoming.treasury.tenors.length &&
+        prevSnap.treasury.tenors.every((pt, i) => {
+          const nxt = incoming.treasury.tenors[i];
+          return (
+            pt.yield === nxt.yield &&
+            pt.changeBp === nxt.changeBp &&
+            pt.sparkline.length === nxt.sparkline.length &&
+            pt.sparkline[pt.sparkline.length - 1] === nxt.sparkline[nxt.sparkline.length - 1]
+          );
+        });
       const treasury =
-        prevSnap.treasury.updatedAt === incoming.treasury.updatedAt
+        prevSnap.treasury.updatedAt === incoming.treasury.updatedAt && sameTreasurySparks
           ? prevSnap.treasury
           : incoming.treasury;
 

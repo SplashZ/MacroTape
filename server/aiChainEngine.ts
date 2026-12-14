@@ -36,7 +36,7 @@ const METRIC_ORDER: AiChainMetricId[] = [
 ];
 
 const COMPUTE_POLL_MS = 10 * 60_000; // 10 min
-const TOKEN_POLL_MS = 20 * 60_000;   // 20 min
+const TOKEN_POLL_MS = 60 * 60_000;   // 60 min (low-frequency catalog, ~917KB raw)
 const MEMORY_POLL_MS = 60 * 60_000;  // 60 min
 
 const COMPUTE_COOLDOWN_MS = 60_000;

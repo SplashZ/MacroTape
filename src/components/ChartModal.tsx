@@ -70,34 +70,47 @@ export const ChartModal: React.FC<ChartModalProps> = ({
   useEffect(() => {
     if (!target) return;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
 
-    const params = new URLSearchParams({
-      id: target.id,
-      interval,
-      provider: target.provider,
-      code: target.providerCode,
-      name: target.name,
-    });
-
-    fetch(`/api/kline?${params.toString()}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((res: KlineResponse) => {
-        if (!cancelled) setData(res);
-      })
-      .catch((e) => {
-        if (!cancelled) setError(String(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+    const loadKline = (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      const params = new URLSearchParams({
+        id: target.id,
+        interval,
+        provider: target.provider,
+        code: target.providerCode,
+        name: target.name,
       });
+
+      fetch(`/api/kline?${params.toString()}`)
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+        .then((res: KlineResponse) => {
+          if (!cancelled) setData(res);
+        })
+        .catch((e) => {
+          if (!cancelled && !silent) setError(String(e));
+        })
+        .finally(() => {
+          if (!cancelled && !silent) setLoading(false);
+        });
+    };
+
+    loadKline(false);
+
+    // Silently refresh intraday bars every 30s while modal stays open on 1m/5m
+    const refreshTimer =
+      interval === '1m' || interval === '5m'
+        ? window.setInterval(() => loadKline(true), 30_000)
+        : null;
 
     return () => {
       cancelled = true;
+      if (refreshTimer !== null) window.clearInterval(refreshTimer);
     };
   }, [target, interval]);
 
@@ -118,11 +131,26 @@ export const ChartModal: React.FC<ChartModalProps> = ({
     const chart = chartInstRef.current;
     if (!chart || !data || !target) return;
 
-    const bars = data.bars;
-    if (bars.length === 0) {
+    const rawBars = data.bars;
+    if (rawBars.length === 0) {
       chart.clear();
       return;
     }
+
+    // Patch latest bar with live SSE quote price so chart tail moves in real time
+    const livePrice = liveQuote?.price;
+    const bars =
+      livePrice !== null && livePrice !== undefined && Number.isFinite(livePrice)
+        ? [
+            ...rawBars.slice(0, -1),
+            {
+              ...rawBars[rawBars.length - 1],
+              close: livePrice,
+              high: Math.max(rawBars[rawBars.length - 1].high, livePrice),
+              low: Math.min(rawBars[rawBars.length - 1].low, livePrice),
+            },
+          ]
+        : rawBars;
 
     const isDark = theme === 'dark';
     const upColor = colorScheme === 'cn' ? '#f43f5e' : '#10b981';
@@ -276,7 +304,7 @@ export const ChartModal: React.FC<ChartModalProps> = ({
         true
       );
     }
-  }, [data, interval, theme, colorScheme, target]);
+  }, [data, liveQuote?.price, interval, theme, colorScheme, target]);
 
   if (!target) return null;
 

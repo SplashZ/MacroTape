@@ -39,6 +39,8 @@ export function getStatusLabel(status: MarketStatus, lang: Lang = 'zh'): { text:
   switch (status) {
     case '24h':
       return { text: '24/7', dotClass: 'bg-sky-400' };
+    case 'daily':
+      return { text: lang === 'zh' ? '日更' : 'Daily', dotClass: 'bg-violet-400' };
     case 'open':
       return { text: lang === 'zh' ? '交易中' : 'Open', dotClass: 'bg-emerald-400' };
     case 'pre':

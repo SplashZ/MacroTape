@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { aiChainEngine } from './aiChainEngine.ts';
 import { DEFAULT_ASSETS } from './catalog.ts';
+import { loadServerConfig, saveServerConfig } from './configStore.ts';
 import { marketEngine } from './marketEngine.ts';
 import { searchEastMoneySymbols } from './providers/eastmoney.ts';
 import { proxyManager, type ProxyMode } from './proxy.ts';
@@ -19,6 +20,19 @@ const MAX_PORT_ATTEMPTS = 20;
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Restore persisted proxy & polling settings on boot
+const savedConfig = loadServerConfig();
+if (
+  savedConfig.proxyMode === 'auto' ||
+  savedConfig.proxyMode === 'manual' ||
+  savedConfig.proxyMode === 'direct'
+) {
+  proxyManager.setConfig(savedConfig.proxyMode, savedConfig.manualProxy ?? null);
+}
+if (typeof savedConfig.pollIntervalMs === 'number' && Number.isFinite(savedConfig.pollIntervalMs)) {
+  marketEngine.setPollInterval(savedConfig.pollIntervalMs);
+}
 
 const sseClients = new Set<express.Response>();
 let activeClients = 0;
@@ -33,6 +47,7 @@ marketEngine.subscribe((payload) => {
     } catch {
       sseClients.delete(client);
       activeClients = sseClients.size;
+      marketEngine.setActiveClients(activeClients);
     }
   }
 });
@@ -61,6 +76,7 @@ app.get('/api/stream', (req, res) => {
 
   sseClients.add(res);
   activeClients = sseClients.size;
+  marketEngine.setActiveClients(activeClients);
 
   // Send immediate initial snapshot
   res.write(`data: ${JSON.stringify(marketEngine.getSnapshot())}\n\n`);
@@ -73,6 +89,7 @@ app.get('/api/stream', (req, res) => {
     clearInterval(keepalive);
     sseClients.delete(res);
     activeClients = sseClients.size;
+    marketEngine.setActiveClients(activeClients);
   });
 });
 
@@ -177,6 +194,11 @@ app.post('/api/config', (req, res) => {
   if (typeof pollIntervalMs === 'number' && Number.isFinite(pollIntervalMs)) {
     marketEngine.setPollInterval(pollIntervalMs);
   }
+  saveServerConfig({
+    proxyMode: proxyManager.getMode(),
+    manualProxy: proxyManager.getMode() === 'manual' ? proxyManager.getActiveProxy() : null,
+    pollIntervalMs: marketEngine.getPollInterval(),
+  });
   res.json({
     proxyMode: proxyManager.getMode(),
     activeProxy: proxyManager.getActiveProxy(),
@@ -188,6 +210,7 @@ app.post('/api/config', (req, res) => {
 app.post('/api/refresh', async (_req, res) => {
   await Promise.allSettled([
     marketEngine.pollAll(),
+    marketEngine.pollJinTou(),
     marketEngine.pollCrypto(),
     aiChainEngine.refreshIfCooledDown(false),
   ]);

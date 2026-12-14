@@ -16,6 +16,7 @@ const ASSET_EN_NAMES: Record<string, string> = {
   brent: 'Brent Crude',
   xau: 'Spot Gold',
   copper: 'COMEX Copper',
+  indium: 'Indium 99.99%',
   dxy: 'Dollar Index',
   usdjpy: 'USD / JPY',
   usdcnh: 'USD / CNH',
@@ -37,6 +38,8 @@ const ASSET_EN_NAMES: Record<string, string> = {
   '100.KS11': 'KOSPI',
   '1.000300': 'CSI 300',
   '100.HSI': 'Hang Seng',
+  JO_92232: 'Spot Silver',
+  JO_108878: 'WTI Crude',
   '122.XAG': 'Spot Silver',
   '102.CL00Y': 'WTI Crude',
   SOL: 'Solana Spot',
@@ -62,12 +65,18 @@ export function translateSource(source: string | undefined, lang: Lang): string 
   if (!source) return '--';
   if (lang === 'zh') return source;
   return source
+    .replace('金投网 + 东财K线', 'JinTou + EM K-line')
+    .replace('金投网', 'JinTou')
+    .replace('TE 现货日更', 'TE Spot Daily')
+    .replace('TradingEconomics 现货日更', 'TE Spot Daily')
+    .replace('东方财富(兜底)', 'EastMoney (Fallback)')
     .replace('东方财富', 'EastMoney')
     .replace('华尔街见闻', 'WSCN')
     .replace('OKX 实时', 'OKX Live')
     .replace('Binance 实时', 'Binance Live')
-    .replace('新浪直连', 'Sina Direct')
     .replace('新浪实时缓存', 'Sina Cache')
+    .replace('新浪实时', 'Sina Live')
+    .replace('新浪直连', 'Sina Direct')
     .replace('新浪', 'Sina')
     .replace('初始化中', 'Init')
     .replace('加载中', 'Loading')

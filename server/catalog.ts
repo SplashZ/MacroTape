@@ -1,14 +1,15 @@
 import type { AssetDefinition } from './types.ts';
 
 export const DEFAULT_ASSETS: AssetDefinition[] = [
-  // 大宗商品 (3)
+  // 大宗商品 (4) — 金投网 0 秒实时源（东财兜底与 K 线）+ AI 金属精铟日度现货
   {
     id: 'brent',
     name: '布伦特原油',
     shortCode: 'BRENT',
     group: 'commodities',
-    provider: 'eastmoney',
-    providerCode: '112.B00Y',
+    provider: 'jintou',
+    providerCode: 'JO_92272',
+    fallbackEmCode: '112.B00Y',
     decimals: 2,
     currency: '$',
     session: 'us_futures',
@@ -18,8 +19,9 @@ export const DEFAULT_ASSETS: AssetDefinition[] = [
     name: '国际现货黄金',
     shortCode: 'XAU/USD',
     group: 'commodities',
-    provider: 'eastmoney',
-    providerCode: '122.XAU',
+    provider: 'jintou',
+    providerCode: 'JO_92233',
+    fallbackEmCode: '122.XAU',
     decimals: 2,
     currency: '$',
     session: 'fx',
@@ -29,11 +31,24 @@ export const DEFAULT_ASSETS: AssetDefinition[] = [
     name: 'COMEX 铜',
     shortCode: 'HG',
     group: 'commodities',
-    provider: 'eastmoney',
-    providerCode: '101.HG00Y',
+    provider: 'jintou',
+    providerCode: 'JO_50814',
+    fallbackEmCode: '101.HG00Y',
     decimals: 4,
     currency: '$',
     session: 'us_futures',
+  },
+  {
+    id: 'indium',
+    name: '精铟 99.99%',
+    shortCode: 'IN99',
+    group: 'commodities',
+    provider: 'indium',
+    providerCode: 'IUC:COM',
+    decimals: 0,
+    currency: '¥',
+    unit: '/kg',
+    session: 'daily',
   },
 
   // 外汇与情绪 (4)
@@ -42,9 +57,10 @@ export const DEFAULT_ASSETS: AssetDefinition[] = [
     name: '美元指数',
     shortCode: 'DXY',
     group: 'fx',
-    provider: 'eastmoney',
-    providerCode: '100.UDI',
-    decimals: 2,
+    provider: 'jintou',
+    providerCode: 'JO_92237',
+    fallbackEmCode: '100.UDI',
+    decimals: 3,
     session: 'fx',
   },
   {

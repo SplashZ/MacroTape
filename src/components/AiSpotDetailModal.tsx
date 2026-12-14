@@ -59,14 +59,19 @@ export const AiSpotDetailModal: React.FC<AiSpotDetailModalProps> = ({
     setSortDir('asc');
   }, [metricId]);
 
+  const liveUpdatedAt = liveMetric?.updatedAt ?? 0;
+
   useEffect(() => {
     if (!metricId) {
       setDetail(null);
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    setError(null);
+    const isSilentRefresh = detail?.metric.id === metricId;
+    if (!isSilentRefresh) {
+      setLoading(true);
+      setError(null);
+    }
     fetch(`/api/ai-chain/detail?id=${encodeURIComponent(metricId)}`)
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -76,15 +81,15 @@ export const AiSpotDetailModal: React.FC<AiSpotDetailModalProps> = ({
         if (!cancelled) setDetail(data);
       })
       .catch((err) => {
-        if (!cancelled) setError(String(err));
+        if (!cancelled && !isSilentRefresh) setError(String(err));
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled && !isSilentRefresh) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [metricId]);
+  }, [metricId, liveUpdatedAt]);
 
   useEffect(() => {
     if (!metricId || !chartElRef.current) return;

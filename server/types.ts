@@ -1,8 +1,8 @@
 export type AssetGroup = 'commodities' | 'fx' | 'indices' | 'semis' | 'crypto' | 'custom';
 
-export type ProviderType = 'eastmoney' | 'wscn' | 'crypto';
+export type ProviderType = 'eastmoney' | 'wscn' | 'crypto' | 'jintou' | 'indium';
 
-export type MarketStatus = 'open' | 'pre' | 'closed' | '24h';
+export type MarketStatus = 'open' | 'pre' | 'closed' | '24h' | 'daily';
 
 export interface AssetDefinition {
   id: string;
@@ -10,11 +10,22 @@ export interface AssetDefinition {
   shortCode: string;
   group: AssetGroup;
   provider: ProviderType;
-  providerCode: string; // e.g. '112.B00Y', 'VIX.OTC', 'BTC'
+  providerCode: string; // e.g. 'JO_92272', '112.B00Y', 'VIX.OTC', 'BTC'
+  fallbackEmCode?: string; // EastMoney secid used for kline/sparkline & quote failover
   decimals: number;
   unit?: string;
   currency?: string;
-  session: 'us_equity' | 'us_futures' | 'kr_equity' | 'jp_equity' | 'hk_equity' | 'fx' | 'crypto' | 'a50' | 'vix';
+  session:
+    | 'us_equity'
+    | 'us_futures'
+    | 'kr_equity'
+    | 'jp_equity'
+    | 'hk_equity'
+    | 'fx'
+    | 'crypto'
+    | 'a50'
+    | 'vix'
+    | 'daily';
   subProviderCode?: string; // e.g. 'USDCNY.OTC' for USD/CNH card
   subLabel?: string;
 }
@@ -44,6 +55,7 @@ export interface QuoteData {
     price: number;
     changePct: number | null;
   };
+  subText?: string;
   rapidMove?: 'up' | 'down' | null;
 }
 

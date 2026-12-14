@@ -121,7 +121,10 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({
           <div className="grid grid-cols-2 gap-2">
             <select
               value={selectedId}
-              onChange={(e) => setAssetId(e.target.value)}
+              onChange={(e) => {
+                setAssetId(e.target.value);
+                setThreshold('');
+              }}
               className="h-8 px-2 rounded-md border text-xs outline-none"
               style={{
                 backgroundColor: 'var(--bg-app)',

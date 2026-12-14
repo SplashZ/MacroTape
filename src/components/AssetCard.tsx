@@ -232,6 +232,9 @@ export const AssetCard: React.FC<AssetCardProps> = React.memo(({
             }`}
           >
             {priceText}
+            {asset.unit && (
+              <span className="text-[10px] font-normal opacity-60 ml-0.5">{asset.unit}</span>
+            )}
           </div>
           {/* Sub-quote (e.g., Onshore USD/CNY inside USD/CNH card) */}
           {quote?.subQuote && (
@@ -240,6 +243,15 @@ export const AssetCard: React.FC<AssetCardProps> = React.memo(({
               style={{ color: 'var(--text-secondary)' }}
             >
               {translateSubLabel(quote.subQuote.label, lang)} {quote.subQuote.price.toFixed(4)}
+            </div>
+          )}
+          {/* Sub-text (e.g., 1M / 1Y return on Indium daily spot) */}
+          {!quote?.subQuote && quote?.subText && (
+            <div
+              className="font-mono-num text-[9.5px] leading-tight mt-0.5 truncate"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {quote.subText}
             </div>
           )}
         </div>
